@@ -1,4 +1,4 @@
-# Microbial-Output-and-Unified-Transcriptomic-HUMAnn-nalysis
+# Microbial-Output-and-Unified-Transcriptomic-HUMAnn-analysis
 
 Pipeline to obtain a transcriptomic output from RNAseq metagenomic sequencing
 
