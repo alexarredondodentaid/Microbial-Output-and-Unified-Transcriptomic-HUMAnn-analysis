@@ -45,15 +45,16 @@ pip install humann
 ```
 These are the software versions used in this pipeline at the time of making it:
 
-+ Kneaddata XXXXX https://github.com/biobakery/kneaddata
-+ Ribodetector XXXXX https://github.com/hzi-bifo/RiboDetector
-+ fastQC XXXX
-+ multiqc XXXXX
-+ cutadapt XXXX
-+ bowtie2 XXXX
-+ trimmomatic XXXX
-+ pigz XXXX
-+ 
++ Kneaddata 0.12.3 https://github.com/biobakery/kneaddata
++ Ribodetector 0.3.3 https://github.com/hzi-bifo/RiboDetector
++ fastQC 0.12.1 https://github.com/s-andrews/fastqc
++ multiqc 1.28 https://github.com/multiqc/multiqc
++ cutadapt 2.6 https://github.com/marcelm/cutadapt/
++ bowtie2 2.5.5 https://github.com/benlangmead/bowtie2
++ trimmomatic 0.33 https://github.com/usadellab/trimmomatic
++ pigz 2.8 https://github.com/madler/pigz
++ MetaPlhAn 4.2.4 https://github.com/biobakery/metaphlan
++ HUMAnN 3.9 https://github.com/biobakery/humann
 
 ## Databases
 
@@ -81,21 +82,16 @@ conda deactivate
 ```
 As with the kneaddata's database, please use your own folder for the database and change the code accordingly. 
 
-
-
-
-
-
-
-
 # Usage
 
 Follow these instructions:
 
-+ Place your .faa files and the main_script.sh and parse_hhr_with_descriptions.sh files in the same folder.
-+ Make sure that your headers do not contain any spaces or forbidden symbols (|, /, \, ?, !, ...).
-+ Run the main_script.sh
-+ Wait and enjoy the results
++ Place your .fastq and code.sh files in the same folder.
++ Make sure that the sample names do not contain any spaces or forbidden symbols (|, /, \, ?, !, ...).
++ Run the code.sh file.
++ Wait and enjoy the results.
+
+FALTA ACABAR 
 
 There are 3 main files you should look for after completing the task:
 
