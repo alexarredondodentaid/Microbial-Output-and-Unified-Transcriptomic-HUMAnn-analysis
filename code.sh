@@ -189,13 +189,20 @@ for R1 in *_1."$FILE_EXT"; do
     # A la variable LEN guardem la longitud mitjana dels reads, que Ribodetector necessita per funcionar correctament. La comanda seqkit stats calcula estadístiques sobre els fitxers de reads, i amb awk extraiem la longitud mitjana (avg_len) de la segona línia de la sortida.
 
     mkdir -p "$RIBODETECTOR_RES/"
+    NONRRNA_R1="$RIBODETECTOR_RES/${SAMPLE}.nonrrna.1.fastq"
+    NONRRNA_R2="$RIBODETECTOR_RES/${SAMPLE}.nonrrna.2.fastq"
+    RRNA_R1="$RIBODETECTOR_RES/${SAMPLE}.rrna.1.fastq"
+    RRNA_R2="$RIBODETECTOR_RES/${SAMPLE}.rrna.2.fastq"
+    RIBODETECTOR_LOG="$RIBODETECTOR_RES/${SAMPLE}.ribodetector.log"
+    
     conda activate ribodetector
+    
     ribodetector_cpu -t 53 \
     -l "$LEN" \
     -i "$TEMP_KNEAD/${SAMPLE}/${SAMPLE}_1.trim_kneaddata_paired_1.fastq" "$TEMP_KNEAD/${SAMPLE}/${SAMPLE}_1.trim_kneaddata_paired_2.fastq" \
     -e rrna \
-    -o "$RIBODETECTOR_RES/${SAMPLE}.nonrrna.1.fastq" "$RIBODETECTOR_RES/${SAMPLE}.nonrrna.2.fastq" \
-    -r "$RIBODETECTOR_RES/${SAMPLE}.rrna.1.fastq" "$RIBODETECTOR_RES/${SAMPLE}.rrna.2.fastq" \
+    -o "$NONRRNA_R1" "$NONRRNA_R2" \
+    -r "$RRNA_R1" "$RRNA_R2" \
     --log "$RIBODETECTOR_RES/${SAMPLE}.ribodetector.log"
     # -l indica la longitud mitjana dels reads, que hem calculat amb seqkit stats. 
     # -i indica els fitxers d'entrada (els fitxers processats amb KneadData).
@@ -203,7 +210,7 @@ for R1 in *_1."$FILE_EXT"; do
     # -o indica els fitxers de sortida per a les lectures no ribos
     # -r indica els fitxers de sortida per a les lectures ribosomals.
     conda deactivate
-
+    rm -f -- "$RRNA_R1" "$RRNA_R2" # Eliminem les seqs classificades com a rRNA. 
     rm -rf "$TEMP_TRIM/${SAMPLE}" "$TEMP_KNEAD/${SAMPLE}"  # Eliminem els fitxers temporals per estalviar espai
 done
 
@@ -256,17 +263,26 @@ for R1 in "$RIBODETECTOR_RES"/*.nonrrna.1.fastq; do
     log_msg " "
     log_msg "### Iniciant Humann3 per la mostra: $SAMPLE ###"
     log_msg " "
-    mkdir -p "$HUMANN_RES/${SAMPLE}"
+    HUMANN_SAMPLE_DIR="$HUMANN_RES/${SAMPLE}"
+    COMBINED_FASTQ="$HUMANN_SAMPLE_DIR/combined.fastq"
+    HUMANN_TEMP_DIR="$HUMANN_SAMPLE_DIR/combined_humann_temp"
+    mkdir -p "$HUMANN_SAMPLE_DIR"
+    
     conda activate humann_env
-    cat "$R1" "$R2" > "$HUMANN_RES/${SAMPLE}/combined.fastq" # Humann3 necessita un únic fitxer d'entrada, així que combinem els dos fitxers de reads no ribosomals
+    
+    # Humann3 necessita un únic fitxer d'entrada, així que combinem els dos fitxers de reads no ribosomals
+    cat "$R1" "$R2" > "$COMBINED_FASTQ"
     # Per assegurar que humann utilitza la versió de diamond que toca, fer el PATH de la següent manera:
     export PATH="/home/alexarredondo/Documents/Software/diamond-2.1.25:$PATH"
     humann \
-        --input "$HUMANN_RES/${SAMPLE}/combined.fastq" \
-        --output "$HUMANN_RES/${SAMPLE}/" \
+        --input "$COMBINED_FASTQ" \
+        --output "$HUMANN_SAMPLE_DIR" \
         --threads 16 \
         --taxonomic-profile "$METAPHLAN_RES/${SAMPLE}/profile.tsv" \
         --diamond-options "--block-size 1 --index-chunks 4" >> "$LOG_FILE" 2>&1 # aquestes opcions baixen el consum de ram, cosa que ens cal al nostre servidor. Retocar segons necessitats. 
+    # Borrem els arxius intermitjos per evitar que es vagi ocupant disc dur.
+    rm -f -- "$COMBINED_FASTQ"
+    rm -rf -- "$HUMANN_TEMP_DIR"
     conda deactivate   
 done
 log_msg " "
