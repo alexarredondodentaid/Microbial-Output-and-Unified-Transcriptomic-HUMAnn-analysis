@@ -1,0 +1,330 @@
+---
+title: "Metatranscriptomic RNA-seq pipeline"
+author: "Alexandre Arredondo, Ph.D"
+output: 
+  html_document:
+    toc: true
+    toc_float: 
+      collapsed: false
+      smooth_scroll: true
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+options(max.print = 1000000)
+```
+
+```{r, echo = FALSE, eval = FALSE}
+library("ggplot2")
+library("readr")
+library("stringr")
+library("dplyr")
+library("scales")
+library("tibble")
+library("forcats")
+library("tidyr")
+library("BiocManager")
+library("remotes")
+library("maaslin3")
+library("tidyverse")
+library("ggrepel")
+library("pheatmap")
+library("RColorBrewer")
+```
+
+# Importació de dades
+Tenim els arxius:
+
+- genefamilies ->  associacions a Uniref90, transformades a GO, EC i KO, normalitzades o no a CPM i abundància relativa. 
+- pathabundance -> reconstrueix les vies metabòliques segons MetaCyc.
+- pathcoverage -> indica com de completes estan les vies metabòliques reconstruides a l'arxiu anterior. 
+
+Comencem treballant amb genefamilies i importem les taules. Treballarem amb les estratificades i no estratificades, i normalitzades a cpm (copies per milió) i amb abundància relativa (suma d'1 per columna). Les estratificades ens permeten veure el pes de cada microorganisme detectat en la funció concreta, mentre que la no estratificada valora la funció en total. 
+
+```{r, eval = FALSE}
+genefamilies_strat_cpm <- read_tsv("joined_results/genefamilies_joined_stratified_cpm.tsv")
+genefamilies_strat_relab <- read_tsv("joined_results/genefamilies_joined_stratified_relab.tsv")
+genefamilies_strat_ec_cpm <- read_tsv("joined_results/genefamilies_joined_ec_stratified_cpm.tsv")
+genefamilies_strat_ec_relab <- read_tsv("joined_results/genefamilies_joined_ec_stratified_relab.tsv")
+genefamilies_strat_ko_cpm <- read_tsv("joined_results/genefamilies_joined_ko_stratified_cpm.tsv")
+genefamilies_strat_ko_relab <- read_tsv("joined_results/genefamilies_joined_ko_stratified_relab.tsv")
+
+genefamilies_strat_go_cpm <- read_tsv("joined_results/genefamilies_joined_go_stratified_cpm.tsv")
+genefamilies_strat_go_relab <- read_tsv("joined_results/genefamilies_joined_go_stratified_relab.tsv")
+genefamilies_nostrat_go_relab <- read_tsv("joined_results/genefamilies_joined_go_unstratified_relab.tsv")
+genefamilies_nostrat_go_cpm <- read_tsv("joined_results/genefamilies_joined_go_unstratified_cpm.tsv")
+```
+
+Preparem l'arxiu de metadades in situ
+
+```{r, eval = FALSE}
+sample_names <- c("18_MQ", "18_CDQ", "21_MQ", "21_CDQ")
+Treatment <- c("MQ", "CDQ", "MQ", "CDQ")
+df_metadata <- data.frame(sample_names, Treatment)
+```
+
+Fem una taula ràpida descrivint què observem:
+
+```{r, eval = FALSE}
+gf_nostrat_go_relab_desc <- genefamilies_nostrat_go_relab
+gf_nostrat_go_relab_desc <- gf_nostrat_go_relab_desc[,-1]
+rownames(gf_nostrat_go_relab_desc) <- unlist(genefamilies_nostrat_go_relab[,1])
+
+colnames(gf_nostrat_go_relab_desc) <- sample_names
+
+mostres_cdq <- df_metadata$sample_names[df_metadata$Treatment == "CDQ"]
+mostres_mq <- df_metadata$sample_names[df_metadata$Treatment == "MQ"]
+
+mean_cdq <- rowMeans(gf_nostrat_go_relab_desc[, mostres_cdq, drop = FALSE])
+sd_cdq <- apply(gf_nostrat_go_relab_desc[, mostres_cdq, drop = FALSE], 1, sd)
+mean_mq <- rowMeans(gf_nostrat_go_relab_desc[, mostres_mq, drop = FALSE])
+sd_mq <- apply(gf_nostrat_go_relab_desc[, mostres_mq, drop = FALSE], 1, sd)
+
+df_xp_nostrat_go_relab <- data.frame(mean_cdq,
+                                     sd_cdq,
+                                     mean_mq,
+                                     sd_mq)
+
+rownames(df_xp_nostrat_go_relab) <- rownames(gf_nostrat_go_relab_desc)
+```
+
+# Barplot top10
+Fem un barplot del top10:
+```{r, eval = FALSE}
+mean_columns <- c("mean_cdq", "mean_mq")
+plot_df <- df_xp_nostrat_go_relab %>%
+  rownames_to_column(var = "feature") %>%
+  dplyr::select("feature", all_of(mean_columns))
+
+# Si es vol ampliar o reduir el n de topn, fer-ho a la funció slice_max()
+top10_go <- plot_df %>%
+  mutate(mean_global = rowMeans(across(starts_with("mean_")),na.rm = TRUE)) %>%
+  slice_max(order_by = mean_global, n = 10, with_ties = FALSE) %>%
+  pull(feature)
+
+plot_long <- plot_df %>%
+  pivot_longer(cols = starts_with("mean_"), 
+               names_to = "condition",
+               values_to = "abundance") %>%
+  mutate(feature_plot = if_else(feature %in% top10_go,
+                                feature, "Other")) %>%
+  group_by(condition, feature_plot) %>%
+  summarise(abundance = sum(abundance, na.rm = TRUE), .groups = "drop")
+
+# Canviem noms de les variables:
+plot_long <- plot_long %>%
+  mutate(condition = recode(condition,
+                            mean_cdq = "CDQ",
+                            mean_mq  = "MQ"),
+         condition = factor(condition,
+                            levels = c("CDQ", "MQ")))
+
+# Generem l'etiqueta "other":
+feature_order <- plot_long %>%
+  filter(feature_plot != "Other") %>%
+  group_by(feature_plot) %>%
+  summarise(mean_abundance = mean(abundance), .groups = "drop") %>%
+  arrange(desc(mean_abundance)) %>%
+  pull(feature_plot)
+
+plot_long <- plot_long %>%
+  mutate(feature_plot = factor(feature_plot, levels = c("Other", rev(feature_order))
+    )
+  )
+
+# Fem el gràfic:
+
+ggplot(plot_long,aes(x = condition, y = abundance, fill = feature_plot)) +
+  geom_col(width = 0.75, color = "white", linewidth = 0.15) +
+  scale_y_continuous(labels = label_percent(accuracy = 1),
+    expand = expansion(mult = c(0, 0.02))) +
+  labs(x = NULL,
+       y = "Relative abundance",
+       fill = "Feature",
+       title = "Functional GO terms by treatment and timepoint") +
+  theme_classic() +
+  theme(axis.text.x = element_text(angle = 0, hjust = 0.5),
+    legend.position = "right",
+    legend.text = element_text(size = 8),
+    legend.title = element_text(face = "bold")) +
+  scale_fill_brewer(palette = "Spectral") +
+  guides(fill=guide_legend(title="GO terms"))
+```
+
+La mateixa informació que tenim al gràfic la voldrem tenir en una taula:
+```{r, eval = FALSE}
+taula_top10 <- plot_long %>%
+  mutate(condition = factor(condition, levels = c("CDQ", "MQ")), abundance = abundance * 100) %>%
+  pivot_wider(id_cols = feature_plot,
+              names_from = condition,
+              values_from = abundance)
+
+# Si volem la taula total:
+
+plot_df_colnames <- plot_df
+colnames(plot_df_colnames) <- c("feature", "CDQ", "MQ") 
+plot_df_colnames[,2:5] <- plot_df_colnames[,2:3]*100
+```
+
+# Expressió diferencial
+Ara analitzem l'expressió diferencial:
+```{r, eval = FALSE}
+# Ordenem les dades pq Maaslin estigui content
+metadata_maaslin <- df_metadata %>%
+  distinct(sample_names, .keep_all = TRUE) %>%
+  mutate(sample_names = as.character(sample_names),
+         Treatment = factor(Treatment, levels = c("CDQ", "MQ"))) %>%
+  column_to_rownames("sample_names")
+
+# Comprovem que totes les mostres de metada estiguin a la taula de humann
+setdiff(df_metadata$sample_names, colnames(gf_nostrat_go_relab_desc))
+setdiff(colnames(gf_nostrat_go_relab_desc), df_metadata$sample_names)
+
+# Ordenem les mostres
+common_samples <- intersect(rownames(metadata_maaslin), colnames(gf_nostrat_go_relab_desc))
+metadata_maaslin <- metadata_maaslin[common_samples, , drop = FALSE]
+
+# Fem una matriu de les abundancies i ens assegurem que els valors estiguin en numèric
+go_matrix <- gf_nostrat_go_relab_desc[, common_samples, drop = FALSE]
+go_matrix <- as.matrix(go_matrix)
+storage.mode(go_matrix) <- "numeric"
+
+# Executem Maaslin
+set.seed(123)
+
+go_matrix_maaslin3 <- go_matrix
+rownames(go_matrix_maaslin3) <- rownames(gf_nostrat_go_relab_desc)
+
+fit_go <- maaslin3(input_data = go_matrix_maaslin3,
+                   input_metadata = metadata_maaslin,
+                   output = "maaslin3_GO_treatment_time",
+                   formula = "~ Treatment",
+                   normalization = "TSS",
+                   transform = "LOG",
+                   min_abundance = 1e-6,
+                   min_prevalence = 0.20,
+                   median_comparison_abundance = TRUE,
+                   median_comparison_prevalence = FALSE,
+                   augment = TRUE,
+                   standardize = FALSE,
+                   max_significance = 0.05,
+                   correction = "BH",
+                   plot_summary_plot = TRUE,
+                   plot_associations = TRUE,
+                   max_pngs = 50,
+                   cores = 1,
+                   save_models = TRUE,
+                   verbosity = "WARN")
+
+plots_maaslin_basic <- maaslin_plot_results_from_output(
+  output = 'maaslin3_GO_treatment_time',
+  metadata,
+  normalization = "TSS",
+  transform = "LOG")
+
+resultats_significatius <- read.table("maaslin3_GO_treatment_time/significant_results.tsv", header = TRUE)
+all_results <- read.table("maaslin3_GO_treatment_time/all_results.tsv", header = TRUE)
+```
+
+# Volcano plot
+Fem volcano-plot:
+```{r, eval = FALSE}
+res_MQ_abundance <- all_results %>%
+  filter(metadata == "Treatment", value == "MQ", name == "TreatmentMQ",  model == "abundance", is.na(error))
+
+res_MQ_abundance %>%
+  summarise(
+    n_features = n(),
+    n_q05 = sum(qval_individual < 0.05, na.rm = TRUE),
+    n_p05 = sum(pval_individual < 0.05, na.rm = TRUE),
+    qval_minim = min(qval_individual, na.rm = TRUE),
+    pval_minim = min(pval_individual, na.rm = TRUE))
+
+# Compte, gràfic sense q-value ja que no hi havia cap < 0.05, agafem els p-values per fer el gràfic
+res_volcano <- res_MQ_abundance %>%
+  mutate(qval_plot = pmax(pval_individual, 1e-300),
+         minus_log10_q = -log10(qval_plot),
+         significancia = case_when(
+           pval_individual < 0.05 & coef > 0 ~ "Major a MQ",
+           pval_individual < 0.05 & coef < 0 ~ "Menor a MQ",
+           TRUE ~ "No significatiu"))
+
+volcano_MQ <- ggplot(res_volcano,
+                     aes(x = coef, y = minus_log10_q, color = significancia)) +
+  geom_point(alpha = 0.8,size = 2.2) +
+  geom_hline(
+    yintercept = -log10(0.05),
+    linetype = "dashed",
+    linewidth = 0.5,
+    color = "grey40") +
+  geom_vline(
+    xintercept = 0,
+    linewidth = 0.4,
+    color = "grey60") +
+  scale_color_manual(values = c("Major a MQ" = "#D73027",
+                                "Menor a MQ" = "#4575B4",
+                                "No significatiu" = "grey75"),
+                     drop = FALSE) +
+  labs(title = "GO associats al tractament",
+       subtitle = "MQ front la referència Treatment",
+       x = "Coeficient de MaAsLin 3",
+       y = expression(-log[10]("p-value individual")),
+       color = NULL) +
+  theme_classic(base_size = 12) +
+  theme(legend.position = "top",
+        plot.title = element_text(face = "bold"))
+
+volcano_MQ
+```
+
+# Heatmap
+```{r, eval = FALSE}
+# Igual que amb el volcano, recuperem les diferencies significatives segons p valor, però hauria de ser segons q valor
+features_sig <- res_MQ_abundance %>%
+  filter(pval_individual < 0.05,
+         feature %in% rownames(go_matrix_maaslin3)) %>%
+  arrange(qval_individual,
+          pval_individual,
+          desc(abs(coef))) %>%
+  pull(feature) %>%
+  unique()
+
+mat_heatmap <- go_matrix_maaslin3[features_sig, , drop = FALSE]
+storage.mode(mat_heatmap) <- "numeric"
+
+summary(as.vector(mat_heatmap))
+mat_transformed <- log10(mat_heatmap + 1e-6) # depenent del rang transformem a 1e-6 (si es entre 0 i 1) o 1e-4 (si és entre 0 i 100)
+
+mat_zscore <- t(scale(t(mat_transformed)))
+
+files_valides <- apply(mat_zscore, 1, function(x) all(is.finite(x)))
+mat_zscore <- mat_zscore[files_valides,  , drop = FALSE]
+
+# Limitem valors extrems:
+mat_zscore[mat_zscore > 3] <- 3
+mat_zscore[mat_zscore < -3] <- -3
+
+# Ens asegurem que metadata i mat_zscore tinguin les mateixes mostres:
+identical(colnames(mat_zscore),
+          rownames(metadata_maaslin))
+
+colors_zscore <- colorRampPalette(c("#2166AC", "white", "#B2182B"))(101)
+
+pheatmap(mat_zscore,
+         color = colors_zscore,
+         breaks = seq(-3, 3, length.out = 102),
+         annotation_col = metadata_maaslin,
+         cluster_rows = TRUE,
+         cluster_cols = TRUE,
+         clustering_distance_rows = "euclidean",
+         clustering_distance_cols = "euclidean",
+         clustering_method = "complete",
+         show_rownames = TRUE,
+         show_colnames = FALSE,
+         border_color = NA,
+         fontsize_row = 7,
+         main = paste0(
+    "GO asociats amb el tractament\n",
+    "Z-score per GO; selecció exploratoria per p-value"))
+```
+
