@@ -101,4 +101,6 @@ There are 3 main files you should look for after completing the task:
 
 Other files are also generated in order to further explore the results of the analysis or to have a look at isolated data. 
 
+The file "script_R.Rmd" can be used as a guide to analyze the results obtained from HUMAnN. 
+
 
